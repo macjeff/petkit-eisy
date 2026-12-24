@@ -1,0 +1,303 @@
+{
+  "editors": [
+    {
+      "id": "pk_bool",
+      "ranges": [
+        {
+          "uom": "2",
+          "subset": "0,1",
+          "names": {
+            "0": "False",
+            "1": "True"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pk_online",
+      "ranges": [
+        {
+          "uom": "2",
+          "subset": "0,1",
+          "names": {
+            "0": "Offline",
+            "1": "Online"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pk_yesno",
+      "ranges": [
+        {
+          "uom": "25",
+          "subset": "0,1",
+          "names": {
+            "0": "No",
+            "1": "Yes"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pk_food",
+      "ranges": [
+        {
+          "uom": "25",
+          "subset": "0,1",
+          "names": {
+            "0": "Empty",
+            "1": "OK"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pk_door",
+      "ranges": [
+        {
+          "uom": "25",
+          "subset": "0,1,2",
+          "names": {
+            "0": "Closed",
+            "1": "Open",
+            "2": "Not reported"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pk_days",
+      "ranges": [
+        {
+          "uom": "10",
+          "min": 0,
+          "max": 3650,
+          "step": 1,
+          "prec": 0
+        }
+      ]
+    },
+    {
+      "id": "pk_pct",
+      "ranges": [
+        {
+          "uom": "51",
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "prec": 0
+        }
+      ]
+    },
+    {
+      "id": "pk_hours",
+      "ranges": [
+        {
+          "uom": "20",
+          "min": -1,
+          "max": 8760,
+          "step": 0.1,
+          "prec": 1
+        }
+      ]
+    },
+    {
+      "id": "pk_portion",
+      "ranges": [
+        {
+          "uom": "25",
+          "subset": "10,20,30,40,50",
+          "names": {
+            "10": "1/10 cup",
+            "20": "1/5 cup",
+            "30": "3/10 cup",
+            "40": "2/5 cup",
+            "50": "1/2 cup"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ED_CONTROLLER_ST",
+      "ranges": [
+        {
+          "subset": "0,1",
+          "uom": "25",
+          "names": {
+            "0": "Not Connected",
+            "1": "Connected"
+          }
+        }
+      ]
+    }
+  ],
+  "linkdefs": [],
+  "nodedefs": [
+    {
+      "id": "controller",
+      "name": "Petkit",
+      "icon": "GenericCtl",
+      "properties": [
+        {
+          "id": "ST",
+          "name": "Status",
+          "editor": "ED_CONTROLLER_ST"
+        }
+      ],
+      "cmds": {
+        "sends": [],
+        "accepts": [
+          {
+            "id": "DISCOVER",
+            "name": "Discover",
+            "native": "false"
+          },
+          {
+            "id": "RESTART",
+            "name": "Restart Plugin",
+            "native": "false"
+          }
+        ]
+      },
+      "links": {
+        "ctl": [],
+        "rsp": []
+      }
+    },
+    {
+      "id": "feeder",
+      "name": "Petkit Feeder",
+      "icon": "Output",
+      "properties": [
+        {
+          "id": "ST",
+          "name": "Online",
+          "editor": "pk_online"
+        },
+        {
+          "id": "GV1",
+          "name": "Food",
+          "editor": "pk_food"
+        },
+        {
+          "id": "GV4",
+          "name": "Food Left (estimate)",
+          "editor": "pk_pct"
+        },
+        {
+          "id": "GV2",
+          "name": "Food Low (estimate)",
+          "editor": "pk_yesno"
+        },
+        {
+          "id": "GV5",
+          "name": "Desiccant Days Left",
+          "editor": "pk_days"
+        },
+        {
+          "id": "GV6",
+          "name": "Hours Since Last Feeding",
+          "editor": "pk_hours"
+        },
+        {
+          "id": "GV7",
+          "name": "Hours Until Next Feeding",
+          "editor": "pk_hours"
+        },
+        {
+          "id": "GV8",
+          "name": "Door",
+          "editor": "pk_door"
+        }
+      ],
+      "cmds": {
+        "sends": [],
+        "accepts": [
+          {
+            "id": "FEED",
+            "name": "Feed Now",
+            "native": "false",
+            "format": "/amount/${c}/${v}/",
+            "parameters": [
+              {
+                "id": "",
+                "name": "Portion",
+                "editor": "pk_portion",
+                "optional": false
+              }
+            ]
+          },
+          {
+            "id": "REFILL",
+            "name": "Refilled",
+            "native": "false"
+          },
+          {
+            "id": "SETFOOD",
+            "name": "Set Food Left",
+            "native": "false",
+            "format": "/pct/${c}/${v}/",
+            "parameters": [
+              {
+                "id": "",
+                "name": "Percent",
+                "editor": "pk_pct",
+                "optional": false
+              }
+            ]
+          }
+        ]
+      },
+      "links": {
+        "ctl": [],
+        "rsp": []
+      }
+    },
+    {
+      "id": "fountain",
+      "name": "Petkit Fountain",
+      "icon": "Sensor",
+      "properties": [
+        {
+          "id": "ST",
+          "name": "Online",
+          "editor": "pk_online"
+        },
+        {
+          "id": "GV9",
+          "name": "Filter Life",
+          "editor": "pk_pct"
+        },
+        {
+          "id": "GV3",
+          "name": "Water Low",
+          "editor": "pk_yesno"
+        },
+        {
+          "id": "GV10",
+          "name": "Pump Running",
+          "editor": "pk_yesno"
+        },
+        {
+          "id": "BATLVL",
+          "name": "Battery",
+          "editor": "pk_pct"
+        },
+        {
+          "id": "GV11",
+          "name": "Pump Hours Today",
+          "editor": "pk_hours"
+        }
+      ],
+      "cmds": {
+        "sends": [],
+        "accepts": []
+      },
+      "links": {
+        "ctl": [],
+        "rsp": []
+      }
+    }
+  ]
+}

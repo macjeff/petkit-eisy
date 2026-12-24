@@ -1,0 +1,80 @@
+# Petkit for eisy
+
+**Feed your pets from a program, and know when the food is running low.**
+- Feed Now in five portions, 1/10 to 1/2 cup, with repeat protection against double feeding
+- Food empty, food left (estimate), food low and desiccant days left
+- Hours since the last feeding and until the next
+- Fountains: filter life, water low, pump and battery (read only)
+- Notice if the connection is lost
+
+**You need:** a Petkit login (use a second account with your devices shared to it, because Petkit allows one login at a time), and internet.
+
+**Please note:** this dispenses real food. Test programs carefully and keep your feeder's own schedule for regular meals. Food left is an estimate. Unofficial: Petkit can change or block it. Feeder features were built on the Fresh Element Solo; other models may differ.
+
+![A Petkit feeder on the eisy](petkit_feeder.png)
+
+**Price:** 7-day free trial, then $10. In eisy-ui open Plugins, add a Store plugin, and pick **Petkit** (author macjeff).
+
+## Details
+
+Shows your Petkit feeders and fountains as eisy nodes so programs can react to them, and lets programs feed your pets.
+
+**Warning, please read:**
+- **This feeds animals.** Feed Now dispenses real food. A program that loops or fires twice can overfeed a pet, so test programs carefully and keep the repeat protection (below) turned on. Do not depend on this plugin as the only way your pet gets fed: the Petkit schedules inside the feeder keep working on their own, use those for regular meals.
+- **Unofficial.** Petkit has no public interface for this. The plugin talks to the Petkit cloud the way the phone app does, through the community pypetkitapi library (MIT). Petkit can change or block it at any time, and using it may be against Petkit's terms. Feeding and readings need internet and can take several seconds.
+- **Use a second Petkit account.** Petkit allows only one active login per account, so signing in here would log your phone out. Create another Petkit account and share your devices to it from the app, then use that login here.
+
+**Feeder nodes:** online (Online/Offline), food (OK/Empty), food left (estimate) in percent, food low (estimate) Yes/No, desiccant days left, hours since last feeding, hours until next feeding, door (Closed/Open/Not reported). **Commands:** Feed Now with a portion of 1/10, 1/5, 3/10, 2/5 or 1/2 cup (the five amounts the Fresh Element Solo offers, 10 to 50 grams), Refilled, and Set Food Left (a percent from 0 to 100, to correct the estimate by hand). Example program: `If Time is 10:00 PM Then Petkit Feeder 'My Feeder' Feed Now 1/2 cup`. Every feeder node, including any added later, has all three commands, plus eisy's built-in Query.
+**Fountain nodes (read-only):** online (Online/Offline), filter life %, water low, pump running, battery %, pump hours today.
+
+**Restart Plugin button:** the controller node has a "Restart Plugin" command, so a program (or UD Mobile) can restart the plugin.
+
+**Hours since last feeding:** Petkit only reports the feedings of the current day, so the plugin remembers the newest feeding it has seen (saved in persist/foodlevel.json) and counts the hours from it. It shows -1 only until the plugin has seen its first feeding after being installed or updated.
+
+**Door:** some feeders report their door through the Petkit cloud and some do not (the Fresh Element Solo did not change its door reading when the door was opened). The setting `door_supported` (default yes) controls this. Set it to no and the Door property shows Not reported instead of a stale Closed.
+
+**Refresh:** readings refresh about every five minutes on their own. eisy's built-in Query on any feeder or fountain node refreshes them right away: the plugin asks Petkit once and updates every node. It is skipped if a refresh is already running, and the Petkit answer arrives a few seconds after the command.
+
+**Repeat protection:** setting `feed_lockout_seconds` (default 300). A second Feed Now on the same feeder inside that many seconds is ignored and logged. Set it to 0 to turn the protection off. Each refused or sent feed is logged ("Petkit feed ... sent / NOT sent").
+
+**Food:** the Petkit cloud only reports Empty or OK for the Fresh Element Solo, it has no level. So the plugin keeps its own ESTIMATE of how full the hopper is:
+- The estimate starts at 100 percent. Press Refilled (or run the Refilled command from a program, for example when you tell a voice assistant the feeder is full) every time you fill the hopper. Set Food Left puts the estimate at any percent you choose. The feeder's own side button is not seen by the Petkit cloud, so it does not change the estimate.
+- Once a day at 23:50 (plugin time zone) it subtracts the daily amount (`daily_cups`, default 0.5 cup) but only if the feeder still has a feeding plan. If you turn the feeding plan off in the Petkit app, nothing is subtracted that day.
+- Every Feed Now command subtracts its own portion, so extra feedings sent from a program are counted. Feedings you start in the Petkit app or by hand are NOT counted, so the estimate can read a little high.
+- When the feeder says Empty, the estimate is set to 0. When it later says OK after being Empty, the estimate is set to 100 (a refill).
+- Food Low (estimate) turns Yes when the estimate is at or under `low_percent` (default 12.5). It is only a guess, not a measurement.
+- The estimate is saved in the plugin's persist folder (foodlevel.json), so it survives restarts and reboots.
+
+**Setup:** type your Petkit login (the second account) into the plugin configuration and restart. If three checks in a row fail, the notice "Petkit: connection lost, restart plugin" appears on the plugin page. If you clear it, it stays cleared while that same problem continues. Then set hopper_cups to the cups a full hopper holds (Petkit lists 12 for the Fresh Element Solo), daily_cups to what the feeding plan gives per day, and low_percent to the level where you want the warning.
+
+Third-party notices and license texts are in THIRD_PARTY_NOTICES.md. This plugin's own code is MIT licensed; see LICENSE.md.
+
+### Settings (configuration page)
+
+Read first: this uses Petkit's unofficial cloud interface and Feed Now dispenses real food. Keep the repeat protection on.
+
+Enter these values and restart the plugin:
+
+- **username**: the email of your Petkit account. Use a second account that your devices are shared to, because Petkit only allows one active login per account and the phone app would otherwise be logged out.
+- **password**: that account's password.
+- **region**: the Petkit app region, normally `US`.
+- **timezone**: your time zone name, for example `America/New_York`. It is used to show feeding times and for the daily food estimate at 23:50.
+- **feed_lockout_seconds**: a second Feed Now on the same feeder within this many seconds is ignored. Default 300. Use 0 to turn the protection off.
+- **door_supported**: yes or no. Default yes. Some feeders do not report their door through the Petkit cloud (the Fresh Element Solo does not). Set no and the feeder Door property shows Not reported.
+
+### Food left estimate (feeders)
+
+The Petkit cloud only says Empty or OK, so the plugin estimates the level and saves it so it survives a reboot.
+
+- **hopper_cups**: how many cups a full hopper holds. Default 12 (Petkit's figure for the Fresh Element Solo). If the feeder runs Empty while the estimate still shows plenty, lower this number.
+- **daily_cups**: how many cups the feeding plan gives per day. Default 0.5. Subtracted once a day at 23:50, only when the feeder has a feeding plan.
+- **low_percent**: Food Low (estimate) turns Yes at or under this percent. Default 12.5, which is about 1.5 cups of a 12 cup hopper.
+
+Steps: 1) Fill the hopper. 2) Run the Refilled command on the feeder node (or from a program) to set the estimate to 100. 3) Use the Food Low (estimate) property in your programs to be warned. Feed Now amounts are subtracted automatically. Feedings made in the Petkit app are not counted. To correct the estimate by hand, run Set Food Left with a percent from 0 to 100. To refresh the readings right away, run eisy's Query on any feeder or fountain node.
+
+## Release notes
+
+### 1.0.0 - December 24, 2026
+- First store release.
+
+FULLY COMPATIBLE WITH NEW EISY PLUGINS.

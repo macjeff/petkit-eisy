@@ -1,0 +1,574 @@
+import asyncio
+import json
+import os
+import re
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import udi_interface
+
+LOGGER = udi_interface.LOGGER
+
+# Bump when drivers/units change. eisy keeps each node's original units in memory for the life of the
+# process, so the nodes are deleted in one start and re-added in the next (see start_phase).
+SCHEMA = '0.3.0'
+
+# Manual-feed amounts the Fresh Element Solo (d4) accepts (pypetkitapi MANUAL_FEED_VALID_VALUES);
+# the Petkit app calls them 1/10, 1/5, 3/10, 2/5 and 1/2 cup.
+PORTIONS = (10, 20, 30, 40, 50)
+# A second Feed Now on the same feeder inside this many seconds is ignored. 0 = no limit.
+# Set from the plugin setting feed_lockout_seconds (default 300).
+DEFAULT_LOCKOUT_SECONDS = 300
+_opts = {'lockout': DEFAULT_LOCKOUT_SECONDS, 'hopper': 12.0, 'daily': 0.5, 'low': 12.5, 'door': True}
+
+
+def _num(params, key, default, minimum):
+    raw = (params or {}).get(key)
+    try:
+        value = default if raw in (None, '') else float(str(raw).strip())
+    except (TypeError, ValueError):
+        LOGGER.error('Petkit: %s %r is not a number; using %s', key, raw, default)
+        value = default
+    return max(minimum, value)
+
+
+def set_options(params):
+    raw = (params or {}).get('feed_lockout_seconds')
+    try:
+        value = DEFAULT_LOCKOUT_SECONDS if raw in (None, '') else max(0, int(float(str(raw).strip())))
+    except (TypeError, ValueError):
+        LOGGER.error('Petkit: feed_lockout_seconds %r is not a number; using %d', raw, DEFAULT_LOCKOUT_SECONDS)
+        value = DEFAULT_LOCKOUT_SECONDS
+    _opts['lockout'] = value
+    _opts['hopper'] = _num(params, 'hopper_cups', 12.0, 1.0)
+    _opts['daily'] = _num(params, 'daily_cups', 0.5, 0.0)
+    _opts['low'] = _num(params, 'low_percent', 12.5, 0.0)
+    door_raw = str((params or {}).get('door_supported', 'yes')).strip().lower()
+    _opts['door'] = door_raw not in ('no', 'n', 'false', '0', 'off')
+    LOGGER.info('Petkit: Feed Now repeat protection is %s', ('%d seconds' % value) if value else 'off')
+    LOGGER.info('Petkit: food estimate hopper %.1f cups, daily %.2f cups, low at %.1f percent',
+                _opts['hopper'], _opts['daily'], _opts['low'])
+    LOGGER.info('Petkit: door reading is %s', 'used' if _opts['door'] else 'not reported (door_supported is no)')
+
+# One background event loop and one logged-in client (Petkit allows a single session per account).
+_cloud = {'loop': None, 'client': None, 'session': None, 'ctl': None}
+_last_feed = {}
+_feed_lock = threading.Lock()
+_query_lock = threading.Lock()
+
+# Food-left estimate per feeder, saved in persist/foodlevel.json so it survives restarts and reboots.
+_food = {'path': None, 'data': None}
+_food_lock = threading.Lock()
+
+_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+
+def _now(tzname):
+    try:
+        return datetime.now(ZoneInfo(tzname))
+    except Exception:
+        return datetime.now().astimezone()
+
+
+def _hours_since(dt, tzname):
+    try:
+        return round((_now(tzname) - dt).total_seconds() / 3600.0, 1)
+    except Exception:
+        return -1
+
+
+def _hours_until(desc, tzname):
+    m = re.search(r'(\d{1,2}):(\d{2})\s*([AaPp][Mm])', desc or '')
+    if not m:
+        return -1, ''
+    h = int(m.group(1)) % 12 + (12 if m.group(3).lower() == 'pm' else 0)
+    now = _now(tzname)
+    target = now.replace(hour=h, minute=int(m.group(2)), second=0, microsecond=0)
+    d = re.search(r'\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)', desc)
+    if d:
+        delta = (_DAYS.index(d.group(1)) - now.weekday()) % 7
+        target += timedelta(days=delta)
+        if target <= now:
+            target += timedelta(days=7)
+    elif target <= now:
+        target += timedelta(days=1)
+    return round((target - now).total_seconds() / 3600.0, 1), desc.replace('Next Dispense:', '').strip()
+
+
+def summarize_feeder(ent, tzname):
+    st = getattr(ent, 'state', None)
+    # state.pim: 1 = online on mains power, 2 = online on battery (per the Home Assistant Petkit integration)
+    online = 1 if getattr(st, 'pim', None) in (1, 2) else 0
+    last_h = -1
+    best = None
+    recs = getattr(getattr(ent, 'device_records', None), 'feed', None) or []
+    for day in recs:
+        for it in (getattr(day, 'items', None) or []):
+            s = getattr(it, 'state', None)
+            done = getattr(s, 'completed_at', None)
+            if not done or not getattr(s, 'real_amount', 0):
+                continue
+            try:
+                dt = datetime.fromisoformat(str(done).replace('Z', '+00:00'))
+            except Exception:
+                continue
+            if best is None or dt > best:
+                best = dt
+    if best is not None:
+        last_h = _hours_since(best, tzname)
+    # Petkit only returns today's feedings, so food_update() remembers the newest one it has ever seen.
+    last_dt = best.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S+00:00') if best is not None else None
+    next_h, next_txt = _hours_until(getattr(ent, 'desc', '') or '', tzname)
+    food = getattr(st, 'food', None)
+    door = getattr(st, 'door', None)
+    return {
+        'id': str(ent.id),
+        'name': getattr(ent, 'name', None) or 'Petkit Feeder',
+        'online': online,
+        'desiccant': getattr(st, 'desiccant_left_days', None),
+        'last_h': last_h, 'last_dt': last_dt,
+        'next_h': next_h, 'next_txt': next_txt,
+        # 0 = empty, anything else = OK (matches the Home Assistant Petkit integration for this model)
+        'food': None if food is None else (0 if food == 0 else 1),
+        # 0 = closed, 1 = open
+        'door': None if door is None else (1 if door else 0),
+        'tz': tzname,
+    }
+
+
+def summarize_fountain(ent):
+    status = getattr(ent, 'status', None)
+    elec = getattr(ent, 'electricity', None)
+    # ble_connection_state 2 = connected (fountains reach the cloud through a feeder hub)
+    online = 1 if getattr(ent, 'ble_connection_state', None) == 2 else 0
+    pump_secs = getattr(ent, 'today_pump_run_time', None)
+    return {
+        'id': str(ent.id),
+        'name': getattr(ent, 'name', None) or 'Petkit Fountain',
+        'online': online,
+        'filter': getattr(ent, 'filter_percent', None),
+        'waterlow': 1 if getattr(ent, 'lack_warning', 0) else 0,
+        'pump': 1 if getattr(status, 'run_status', 0) == 1 else 0,
+        'battery': getattr(elec, 'battery_percent', None),
+        'pumphrs': None if pump_secs is None else round(pump_secs / 3600.0, 1),
+    }
+
+
+def _food_load(ctl=None):
+    if ctl is not None:
+        _food['path'] = os.path.join(ctl.persist_dir, 'foodlevel.json')
+    if _food['data'] is None:
+        data = {}
+        try:
+            with open(_food['path']) as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+        _food['data'] = data if isinstance(data, dict) else {}
+    return _food['data']
+
+
+def _food_save():
+    if not _food['path']:
+        return
+    try:
+        tmp = _food['path'] + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(_food['data'], f)
+        os.replace(tmp, _food['path'])
+    except Exception as e:
+        LOGGER.error('Petkit: could not save the food estimate: %s', e)
+
+
+def _food_entry(device_id):
+    data = _food_load()
+    e = data.get(device_id)
+    if not isinstance(e, dict):
+        e = {'pct': 100.0, 'day': '', 'food': 1}
+        data[device_id] = e
+    return e
+
+
+def _food_result(e):
+    pct = max(0.0, min(100.0, float(e.get('pct', 100.0))))
+    return int(round(pct)), (1 if pct <= _opts['low'] else 0)
+
+
+def food_update(ctl, d):
+    """Per poll: Empty sets 0, Empty then OK sets 100, and once a day at 23:50 the daily amount is
+    subtracted when the feeder has a feeding plan. Returns (percent, low flag)."""
+    with _food_lock:
+        _food_load(ctl)
+        e = _food_entry(d['id'])
+        food = d.get('food')
+        if food is not None:
+            if food == 0:
+                e['pct'] = 0.0
+            elif e.get('food') == 0:
+                e['pct'] = 100.0
+                LOGGER.info('Petkit %s: Empty then OK, food estimate set to 100', d.get('name'))
+            e['food'] = food
+        # Remember the newest feeding ever seen (Petkit only reports today's), so Hours Since Last Feeding
+        # keeps counting after midnight and while no feeding is planned.
+        ld = d.get('last_dt')
+        if ld and ld > (e.get('last_feed') or ''):
+            e['last_feed'] = ld
+        if e.get('last_feed'):
+            try:
+                d['last_h'] = _hours_since(datetime.fromisoformat(e['last_feed']), d.get('tz'))
+            except Exception:
+                pass
+        now = _now(d.get('tz'))
+        day = now.strftime('%Y-%m-%d')
+        if e.get('day') != day and now.hour * 60 + now.minute >= 23 * 60 + 50:
+            if d.get('next_h', -1) >= 0:
+                drop = _opts['daily'] / _opts['hopper'] * 100.0
+                e['pct'] = max(0.0, float(e['pct']) - drop)
+                LOGGER.info('Petkit %s: daily subtract %.1f percent, estimate now %.1f', d.get('name'), drop, e['pct'])
+            e['day'] = day
+        _food_save()
+        return _food_result(e)
+
+
+def food_fed(device_id, amount):
+    """A Feed Now of `amount` (10 = 1/10 cup) was sent: subtract it."""
+    with _food_lock:
+        _food_load()
+        e = _food_entry(str(device_id))
+        drop = (amount / 100.0) / _opts['hopper'] * 100.0
+        e['pct'] = max(0.0, float(e['pct']) - drop)
+        _food_save()
+        return _food_result(e)
+
+
+def food_refill(device_id):
+    with _food_lock:
+        _food_load()
+        e = _food_entry(str(device_id))
+        e['pct'] = 100.0
+        _food_save()
+        return _food_result(e)
+
+
+def food_set(device_id, pct):
+    """Set the estimate to `pct` percent (0 to 100) by hand."""
+    with _food_lock:
+        _food_load()
+        e = _food_entry(str(device_id))
+        e['pct'] = max(0.0, min(100.0, float(pct)))
+        _food_save()
+        return _food_result(e)
+
+
+def query_now(who):
+    """Query: refresh everything from Petkit right now, in a background thread so eisy gets its answer at
+    once. Skipped when another query is already running."""
+    ctl = _cloud.get('ctl')
+    if ctl is None:
+        LOGGER.error('Petkit query on %s: plugin is not ready yet', who)
+        return
+    if not _query_lock.acquire(blocking=False):
+        LOGGER.info('Petkit query on %s skipped: a refresh is already running', who)
+        return
+
+    def _run():
+        try:
+            LOGGER.info('Petkit query on %s: refreshing now', who)
+            poll(ctl, add_nodes=False)
+        except Exception as e:
+            LOGGER.error('Petkit query on %s failed: %s: %s', who, type(e).__name__, e)
+        finally:
+            _query_lock.release()
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+class Feeder(udi_interface.Node):
+    id = 'feeder'
+    drivers = [
+        {'driver': 'ST', 'value': 0, 'uom': 2},
+        {'driver': 'FOOD', 'value': 1, 'uom': 25},
+        {'driver': 'FOODPCT', 'value': 100, 'uom': 51},
+        {'driver': 'FOODLOW', 'value': 0, 'uom': 25},
+        {'driver': 'DESICCANT', 'value': 0, 'uom': 10},
+        {'driver': 'LASTFEED', 'value': -1, 'uom': 20},
+        {'driver': 'NEXTFEED', 'value': -1, 'uom': 20},
+        {'driver': 'DOOR', 'value': 0, 'uom': 25},
+    ]
+
+    def __init__(self, polyglot, primary, address, name):
+        super().__init__(polyglot, primary, address, name)
+        self.device_id = None
+
+    def update(self, d):
+        self.setDriver('ST', d['online'])
+        if d['food'] is not None:
+            self.setDriver('FOOD', d['food'])
+        if d.get('foodpct') is not None:
+            self.setDriver('FOODPCT', d['foodpct'])
+            self.setDriver('FOODLOW', d['foodlow'])
+        if d['desiccant'] is not None:
+            self.setDriver('DESICCANT', d['desiccant'])
+        self.setDriver('LASTFEED', d['last_h'])
+        self.setDriver('NEXTFEED', d['next_h'], text=d['next_txt'] or None)
+        if not _opts['door']:
+            # 2 = Not reported (the setting door_supported is no)
+            self.setDriver('DOOR', 2)
+        elif d['door'] is not None:
+            self.setDriver('DOOR', d['door'])
+
+    def query(self, command=None):
+        # eisy's built-in Query arrives here as a query() call (not as a command).
+        self.reportDrivers()
+        query_now('%s (%s)' % (self.address, self.name))
+
+    def feed(self, command):
+        # eisy calls this as fun(self, command); command['value'] is the chosen portion in grams.
+        try:
+            amount = int(float(command.get('value')))
+        except Exception:
+            LOGGER.error('Petkit feed on %s: bad command %s', self.address, command)
+            return
+        ok, msg = feed_now(self.device_id, amount)
+        if ok:
+            pct, low = food_fed(self.device_id, amount)
+            self.setDriver('FOODPCT', pct)
+            self.setDriver('FOODLOW', low)
+            LOGGER.info('Petkit feed on %s (%s): %s g sent, food estimate %s percent', self.address, self.name, amount, pct)
+        else:
+            LOGGER.error('Petkit feed on %s (%s) NOT sent: %s', self.address, self.name, msg)
+
+    def refill(self, command):
+        if self.device_id is None:
+            LOGGER.error('Petkit refill on %s: unknown device id', self.address)
+            return
+        pct, low = food_refill(self.device_id)
+        self.setDriver('FOODPCT', pct)
+        self.setDriver('FOODLOW', low)
+        LOGGER.info('Petkit refill on %s (%s): food estimate set to %s percent', self.address, self.name, pct)
+
+    def setfood(self, command):
+        if self.device_id is None:
+            LOGGER.error('Petkit set food on %s: unknown device id', self.address)
+            return
+        try:
+            want = float(command.get('value'))
+        except Exception:
+            LOGGER.error('Petkit set food on %s: bad command %s', self.address, command)
+            return
+        pct, low = food_set(self.device_id, want)
+        self.setDriver('FOODPCT', pct)
+        self.setDriver('FOODLOW', low)
+        LOGGER.info('Petkit set food on %s (%s): food estimate set to %s percent', self.address, self.name, pct)
+
+    commands = {'FEED': feed, 'REFILL': refill, 'SETFOOD': setfood}
+
+
+class Fountain(udi_interface.Node):
+    id = 'fountain'
+    drivers = [
+        {'driver': 'ST', 'value': 0, 'uom': 2},
+        {'driver': 'FILTER', 'value': 0, 'uom': 51},
+        {'driver': 'WATERLOW', 'value': 0, 'uom': 25},
+        {'driver': 'PUMP', 'value': 0, 'uom': 25},
+        {'driver': 'BATLVL', 'value': 0, 'uom': 51},
+        {'driver': 'PUMPHRS', 'value': 0, 'uom': 20},
+    ]
+
+    def __init__(self, polyglot, primary, address, name):
+        super().__init__(polyglot, primary, address, name)
+
+    def update(self, d):
+        self.setDriver('ST', d['online'])
+        if d['filter'] is not None:
+            self.setDriver('FILTER', d['filter'])
+        self.setDriver('WATERLOW', d['waterlow'])
+        self.setDriver('PUMP', d['pump'])
+        if d['battery'] is not None:
+            self.setDriver('BATLVL', d['battery'])
+        if d['pumphrs'] is not None:
+            self.setDriver('PUMPHRS', d['pumphrs'])
+
+    def query(self, command=None):
+        # eisy's built-in Query arrives here as a query() call (not as a command).
+        self.reportDrivers()
+        query_now('%s (%s)' % (self.address, self.name))
+
+
+def start_loop():
+    if _cloud['loop'] is None:
+        _cloud['loop'] = asyncio.new_event_loop()
+        threading.Thread(target=_cloud['loop'].run_forever, daemon=True).start()
+
+
+async def _fetch(p):
+    import ssl
+    import aiohttp
+    import certifi
+    from pypetkitapi import PetKitClient
+    if _cloud['client'] is None:
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        _cloud['session'] = aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=ctx))
+        client = PetKitClient(p['username'], p['password'], region=p.get('region') or 'US',
+                              timezone=p.get('timezone') or 'America/New_York', session=_cloud['session'])
+        await client.login()
+        _cloud['client'] = client
+    try:
+        await _cloud['client'].get_devices_data()
+    except Exception:
+        await _close()
+        raise
+    return _cloud['client'].petkit_entities
+
+
+async def _close():
+    _cloud['client'] = None
+    if _cloud['session'] is not None:
+        try:
+            await _cloud['session'].close()
+        except Exception:
+            pass
+        _cloud['session'] = None
+
+
+def close_cloud():
+    if _cloud['loop'] is not None:
+        try:
+            asyncio.run_coroutine_threadsafe(_close(), _cloud['loop']).result(timeout=10)
+        except Exception:
+            pass
+
+
+def feed_now(device_id, amount):
+    """Dispense `amount` grams from one feeder. Returns (sent, message)."""
+    if device_id is None:
+        return False, 'unknown device id'
+    if amount not in PORTIONS:
+        return False, 'amount %s g is not one of %s' % (amount, list(PORTIONS))
+    client = _cloud['client']
+    loop = _cloud['loop']
+    if client is None or loop is None:
+        return False, 'not connected to Petkit yet (wait for a poll or check the login)'
+    # With a lockout set, it starts BEFORE the request, so a retry or a looping program cannot double-feed.
+    lockout = _opts['lockout']
+    with _feed_lock:
+        now = time.time()
+        last = _last_feed.get(device_id, 0)
+        if lockout > 0 and now - last < lockout:
+            return False, 'ignored: fed %d seconds ago (lockout %d s)' % (now - last, lockout)
+        _last_feed[device_id] = now
+    from pypetkitapi import FeederCommand
+
+    async def _go():
+        return await client.send_api_request(int(device_id), FeederCommand.MANUAL_FEED, {'amount': amount})
+
+    try:
+        result = asyncio.run_coroutine_threadsafe(_go(), loop).result(timeout=60)
+    except Exception as e:
+        return False, '%s: %s' % (type(e).__name__, e)
+    if result is False:
+        return False, 'Petkit refused the feed request'
+    return True, 'ok'
+
+
+def _marker(ctl):
+    return os.path.join(ctl.persist_dir, 'schema.txt')
+
+
+def _read_marker(ctl):
+    try:
+        with open(_marker(ctl)) as f:
+            return f.read().strip()
+    except Exception:
+        return ''
+
+
+def _write_marker(ctl, value):
+    try:
+        with open(_marker(ctl), 'w') as f:
+            f.write(value)
+    except Exception as e:
+        LOGGER.error('Petkit: could not write schema marker: %s', e)
+
+
+def _fetch_items(ctl):
+    """Fetch Petkit and return [(address, summary, node_class)] or None on failure."""
+    p = getattr(ctl, '_params', {}) or {}
+    if not p.get('username') or not p.get('password'):
+        return None
+    start_loop()
+    tz = p.get('timezone') or 'America/New_York'
+    try:
+        ents = asyncio.run_coroutine_threadsafe(_fetch(p), _cloud['loop']).result(timeout=90)
+    except Exception as e:
+        LOGGER.error('Petkit poll failed: %s: %s', type(e).__name__, e)
+        ctl._fails = getattr(ctl, '_fails', 0) + 1
+        if ctl._fails >= 3:
+            ctl.poly.Notices['petkit_error'] = 'Petkit: connection lost, restart plugin'
+        return None
+    ctl._fails = 0
+    ctl.poly.Notices.delete('petkit_error')
+    items = []
+    for dev_id, ent in ents.items():
+        kind = type(ent).__name__
+        if kind == 'Feeder':
+            d, cls, prefix = summarize_feeder(ent, tz), Feeder, 'fd'
+        elif kind == 'WaterFountain':
+            d, cls, prefix = summarize_fountain(ent), Fountain, 'wf'
+        else:
+            continue
+        items.append((ctl.poly.getValidAddress(prefix + d['id'][-10:]), d, cls))
+    return items
+
+
+def start_phase(ctl):
+    """Called from start(). Phase 1 (new SCHEMA): delete our nodes, record it, add nothing -- restart the plugin
+    afterwards. Phase 2 (marker says deleted, or marker current): normal add/update."""
+    _cloud['ctl'] = ctl
+    marker = _read_marker(ctl)
+    if not marker:
+        _write_marker(ctl, SCHEMA)
+        marker = SCHEMA
+    if marker == SCHEMA:
+        poll(ctl, add_nodes=True)
+        return
+    if marker == SCHEMA + ':deleted':
+        if poll(ctl, add_nodes=True):
+            _write_marker(ctl, SCHEMA)
+        return
+    items = _fetch_items(ctl)
+    if items is None:
+        return
+    for addr, d, cls in items:
+        try:
+            ctl.poly.delNode(addr)
+        except Exception as e:
+            LOGGER.error('Petkit: delNode %s failed: %s', addr, e)
+    time.sleep(8)
+    _write_marker(ctl, SCHEMA + ':deleted')
+    ctl.poly.Notices['petkit_restart'] = ('Petkit nodes were reset for a new layout. Restart this plugin once to re-add them. '
+                                          'Nodes MAY have moved out of their folders: please check and refile if needed.')
+
+
+def poll(ctl, add_nodes=False):
+    """Returns True when Petkit was reached and nodes were updated."""
+    _cloud['ctl'] = ctl
+    if _read_marker(ctl) == SCHEMA + ':deleted' and not add_nodes:
+        return False
+    items = _fetch_items(ctl)
+    if items is None:
+        return False
+    ctl.poly.Notices.delete('petkit_restart')
+    for addr, d, cls in items:
+        node = ctl.poly.getNode(addr)
+        if node is None:
+            if not add_nodes:
+                continue
+            node = ctl.poly.addNode(cls(ctl.poly, ctl.address, addr, ctl.poly.getValidName(d['name'])))
+        if cls is Feeder:
+            node.device_id = d['id']
+            d['foodpct'], d['foodlow'] = food_update(ctl, d)
+        node.update(d)
+    return True
