@@ -1,13 +1,21 @@
-# Petkit for eisy
+# Petkit Feed & Water for eisy
 
-**Feed your pets from a program, and know when the food is running low.**
+**Feed & Water for your pets, run by your eisy.** Give a snack by voice or on a schedule, and get told when the food or the water fountain is running low.
+
+**Examples:**
+- Say "Alexa, give my pets a snack" and Alexa runs an eisy program that feeds 1/5 cup
+- When your water fountain is low, a program sends you a message
+- When the food is low, a program reminds you to refill the feeder
+- Feed 1/2 cup every evening, or only when nobody is home
+
+**Feeders:**
 - Feed Now in five portions, 1/10 to 1/2 cup, with repeat protection against double feeding
 - Food empty, food left (estimate), food low and desiccant days left
 - Hours since the last feeding and until the next
-- Fountains: filter life, water low, pump and battery (read only)
-- Notice if the connection is lost
 
-**You need:** a Petkit login (use a second account with your devices shared to it, because Petkit allows one login at a time), and internet.
+**Water fountains:** water low, filter life, pump and battery (read only).
+
+**You need:** a Petkit login (use a second account with your devices shared to it, because Petkit allows one login at a time), and internet. For voice, Alexa must already be connected to your eisy.
 
 **Please note:** this dispenses real food. Test programs carefully and keep your feeder's own schedule for regular meals. Food left is an estimate. Unofficial: Petkit can change or block it. Feeder features were built on the Fresh Element Solo; other models may differ.
 
