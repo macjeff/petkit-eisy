@@ -1,19 +1,20 @@
 # Petkit Feed & Water for eisy
 
-**Feed & Water for your pets, run by your eisy.** Give a snack by voice or on a schedule, and get told when the food or the water fountain is running low.
+**Feed & Water for your pets, run by your eisy.** Give a snack by voice or on a schedule, and get told when the food is running low or the water fountain needs attention.
 
 **Examples:**
 - Say "Alexa, give my pets a snack" and Alexa runs an eisy program that feeds 1/5 cup
-- When your water fountain is low, a program sends you a message
+- When your water fountain needs water, one program sends you a message (Water Low, or a refill reminder every 7 days)
 - When the food is low, a program reminds you to refill the feeder
 - Feed 1/2 cup every evening, or only when nobody is home
 
 **Feeders:**
 - Feed Now in five portions, 1/10 to 1/2 cup, with repeat protection against double feeding
 - Food empty, food left (estimate), food low and desiccant days left
+- A Refilled button on each feeder node sets the estimate back to 100 percent
 - Hours since the last feeding and until the next
 
-**Water fountains:** water low, filter life, pump and battery (read only).
+**Water fountains:** an Alert value (OK, Water Low, No Update, Refill Due, Offline), days since refill, hours since update, filter life, pump and battery. A Water Refilled button on each fountain node restarts the refill count. Fountains are slow by design: the pump only runs when a pet comes to drink, so Water Low, and the fact that you refilled, may not show until the next drink.
 
 **You need:** a Petkit login (use a second account with your devices shared to it, because Petkit allows one login at a time), and internet. For voice, Alexa must already be connected to your eisy.
 
@@ -55,6 +56,10 @@ Shows your Petkit feeders and fountains as eisy nodes so programs can react to t
 
 **Setup:** type your Petkit login (the second account) into the plugin configuration and restart. If three checks in a row fail, the notice "Petkit: connection lost, restart plugin" appears on the plugin page. If you clear it, it stays cleared while that same problem continues. Then set hopper_cups to the cups a full hopper holds (Petkit lists 12 for the Fresh Element Solo), daily_cups to what the feeding plan gives per day, and low_percent to the level where you want the warning.
 
+**Fountains (slow by design):** a fountain pump only runs when its sensor sees a pet, and the Petkit cloud only learns about low water when the pump tries to run and cannot. So Water Low, and also the fact that you refilled it, may not show until the next time the sensor is triggered (a pet walks up to drink). A quiet or sleeping fountain sends nothing at all. Waking the unit in the Petkit app, or turning it off and on with water in it, makes the pump try at once. Because of this each fountain also has an **Alert** value (OK, Water Low, No Update, Refill Due, Offline), **Days Since Refill**, **Hours Since Update** and a **Water Refilled** command (a button on the fountain's node page in eisy, not on the fountain itself). The day count also restarts by itself when a pet drinks after you refill and Petkit reports Water Low back to No. Use one program that watches every fountain Alert, for example: if any fountain Alert is not OK, send a push.
+
+When you update from 1.0.0 or 1.0.1 the fountain nodes are deleted at the first start and added again at the second start (restart the plugin once when the notice asks you to), because they gained new values. The feeders are not touched. The fountain nodes MAY move out of their folder: please refile them and check any programs that use them.
+
 Third-party notices and license texts are in THIRD_PARTY_NOTICES.md. This plugin's own code is MIT licensed; see LICENSE.md.
 
 ### Settings (configuration page)
@@ -70,6 +75,11 @@ Enter these values and restart the plugin:
 - **feed_lockout_seconds**: a second Feed Now on the same feeder within this many seconds is ignored. Default 300. Use 0 to turn the protection off.
 - **door_supported**: yes or no. Default yes. Some feeders do not report their door through the Petkit cloud (the Fresh Element Solo does not). Set no and the feeder Door property shows Not reported.
 
+### Fountain alerts
+
+- **stale_hours**: Alert shows No Update when the pump readings have not changed for this many hours. Default 48. Use 0 to turn it off, for example when everyone is away and nobody is drinking.
+- **refill_days**: Alert shows Refill Due this many days after the last refill. Default 7. Use 0 to turn it off. Add **refill_days_kitchen** (the first word of the fountain's name, lower case) to give one fountain its own number.
+
 ### Food left estimate (feeders)
 
 The Petkit cloud only says Empty or OK, so the plugin estimates the level and saves it so it survives a reboot.
@@ -81,6 +91,14 @@ The Petkit cloud only says Empty or OK, so the plugin estimates the level and sa
 Steps: 1) Fill the hopper. 2) Run the Refilled command on the feeder node (or from a program) to set the estimate to 100. 3) Use the Food Low (estimate) property in your programs to be warned. Feed Now amounts are subtracted automatically. Feedings made in the Petkit app are not counted. To correct the estimate by hand, run Set Food Left with a percent from 0 to 100. To refresh the readings right away, run eisy's Query on any feeder or fountain node.
 
 ## Release notes
+
+### 1.0.2 - December 25, 2026
+- Fountains get an Alert value: OK, Water Low, No Update, Refill Due or Offline. One program can watch every fountain.
+- New Days Since Refill and Hours Since Update values.
+- New Water Refilled button on each fountain node. The count also restarts by itself when a pet drinks after you refill.
+- New settings: stale_hours (default 48, 0 = off) and refill_days (default 7, 0 = off), with an optional refill_days_<first word of the name> for one fountain.
+- Documented that fountains are slow by design: Water Low (and a refill) only shows after the pump has been triggered.
+- Updating from 1.0.0 resets the fountain nodes once (two starts). Feeders are untouched.
 
 ### 1.0.0 - December 24, 2026
 - First store release.

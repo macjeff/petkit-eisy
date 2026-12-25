@@ -103,6 +103,22 @@
       ]
     },
     {
+      "id": "pk_fountain_alert",
+      "ranges": [
+        {
+          "uom": "25",
+          "subset": "0,1,2,3,4",
+          "names": {
+            "0": "OK",
+            "1": "Water Low",
+            "2": "No Update",
+            "3": "Refill Due",
+            "4": "Offline"
+          }
+        }
+      ]
+    },
+    {
       "id": "pk_portion",
       "ranges": [
         {
@@ -288,11 +304,32 @@
           "id": "GV11",
           "name": "Pump Hours Today",
           "editor": "pk_hours"
+        },
+        {
+          "id": "GV4",
+          "name": "Alert",
+          "editor": "pk_fountain_alert"
+        },
+        {
+          "id": "GV5",
+          "name": "Days Since Refill",
+          "editor": "pk_days"
+        },
+        {
+          "id": "GV6",
+          "name": "Hours Since Update",
+          "editor": "pk_hours"
         }
       ],
       "cmds": {
         "sends": [],
-        "accepts": []
+        "accepts": [
+          {
+            "id": "REFILL",
+            "name": "Water Refilled",
+            "native": "false"
+          }
+        ]
       },
       "links": {
         "ctl": [],

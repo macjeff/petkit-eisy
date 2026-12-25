@@ -21,7 +21,11 @@ PORTIONS = (10, 20, 30, 40, 50)
 # A second Feed Now on the same feeder inside this many seconds is ignored. 0 = no limit.
 # Set from the plugin setting feed_lockout_seconds (default 300).
 DEFAULT_LOCKOUT_SECONDS = 300
-_opts = {'lockout': DEFAULT_LOCKOUT_SECONDS, 'hopper': 12.0, 'daily': 0.5, 'low': 12.5, 'door': True}
+_opts = {'lockout': DEFAULT_LOCKOUT_SECONDS, 'hopper': 12.0, 'daily': 0.5, 'low': 12.5, 'door': True,
+         'stale_h': 48.0, 'refill_d': 7.0, 'refill_by': {}}
+
+# Fountains get their own layout marker so a fountain change never resets the feeders (see start_phase).
+FOUNTAIN_SCHEMA = '2'
 
 
 def _num(params, key, default, minimum):
@@ -45,11 +49,20 @@ def set_options(params):
     _opts['hopper'] = _num(params, 'hopper_cups', 12.0, 1.0)
     _opts['daily'] = _num(params, 'daily_cups', 0.5, 0.0)
     _opts['low'] = _num(params, 'low_percent', 12.5, 0.0)
+    _opts['stale_h'] = _num(params, 'stale_hours', 48.0, 0.0)
+    _opts['refill_d'] = _num(params, 'refill_days', 7.0, 0.0)
+    by = {}
+    for k in (params or {}):
+        if str(k).lower().startswith('refill_days_'):
+            by[str(k)[len('refill_days_'):].strip().lower()] = _num(params, k, _opts['refill_d'], 0.0)
+    _opts['refill_by'] = by
     door_raw = str((params or {}).get('door_supported', 'yes')).strip().lower()
     _opts['door'] = door_raw not in ('no', 'n', 'false', '0', 'off')
     LOGGER.info('Petkit: Feed Now repeat protection is %s', ('%d seconds' % value) if value else 'off')
     LOGGER.info('Petkit: food estimate hopper %.1f cups, daily %.2f cups, low at %.1f percent',
                 _opts['hopper'], _opts['daily'], _opts['low'])
+    LOGGER.info('Petkit: fountain stale after %.0f h (0 = off), refill reminder after %.0f days (0 = off), per fountain %s',
+                _opts['stale_h'], _opts['refill_d'], _opts['refill_by'])
     LOGGER.info('Petkit: door reading is %s', 'used' if _opts['door'] else 'not reported (door_supported is no)')
 
 # One background event loop and one logged-in client (Petkit allows a single session per account).
@@ -153,6 +166,7 @@ def summarize_fountain(ent):
         'pump': 1 if getattr(status, 'run_status', 0) == 1 else 0,
         'battery': getattr(elec, 'battery_percent', None),
         'pumphrs': None if pump_secs is None else round(pump_secs / 3600.0, 1),
+        'pump_secs': pump_secs,
     }
 
 
@@ -366,6 +380,79 @@ class Feeder(udi_interface.Node):
     commands = {'FEED': feed, 'REFILL': refill, 'SETFOOD': setfood}
 
 
+# Per-fountain bookkeeping saved in persist/fountainstate.json: when the pump seconds last moved (to spot a
+# sleeping unit that stopped reporting), when it was last refilled, and the last Water Low seen.
+_fstate = {'data': None}
+_fs_lock = threading.Lock()
+
+ALERT_OK, ALERT_LOW, ALERT_STALE, ALERT_REFILL, ALERT_OFFLINE = 0, 1, 2, 3, 4
+
+
+def _fs_path():
+    ctl = _cloud.get('ctl')
+    return os.path.join(ctl.persist_dir, 'fountainstate.json') if ctl is not None else None
+
+
+def _fs_load():
+    if _fstate['data'] is None:
+        data = {}
+        try:
+            with open(_fs_path()) as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+        _fstate['data'] = data
+    return _fstate['data']
+
+
+def _fs_save():
+    try:
+        tmp = _fs_path() + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(_fstate['data'], f)
+        os.replace(tmp, _fs_path())
+    except Exception as e:
+        LOGGER.error('Petkit: could not save fountain state: %s', e)
+
+
+def _refill_limit(name):
+    first = (name or '').strip().split(' ')[0].lower()
+    return _opts['refill_by'].get(first, _opts['refill_d'])
+
+
+def fountain_status(addr, name, d, refilled=False):
+    """Returns (alert, days_since_refill, hours_since_update) for one fountain and saves the bookkeeping."""
+    now = time.time()
+    with _fs_lock:
+        data = _fs_load()
+        e = data.setdefault(addr, {'refill': now, 'change': now, 'secs': d.get('pump_secs'), 'low': d['waterlow']})
+        secs = d.get('pump_secs')
+        if secs is not None:
+            old = e.get('secs')
+            # A drop to a smaller non-zero number is the daily reset followed by new use; a drop to 0 is just midnight.
+            if old is None or secs > old or (secs < old and secs > 0):
+                e['change'] = now
+            e['secs'] = secs
+        if refilled or (e.get('low') == 1 and d['waterlow'] == 0):
+            e['refill'] = now
+        e['low'] = d['waterlow']
+        _fs_save()
+        staleh = round((now - e['change']) / 3600.0, 1)
+        days = int((now - e['refill']) // 86400)
+    limit = _refill_limit(name)
+    if not d['online']:
+        alert = ALERT_OFFLINE
+    elif d['waterlow']:
+        alert = ALERT_LOW
+    elif _opts['stale_h'] > 0 and staleh >= _opts['stale_h']:
+        alert = ALERT_STALE
+    elif limit > 0 and days >= limit:
+        alert = ALERT_REFILL
+    else:
+        alert = ALERT_OK
+    return alert, days, staleh
+
+
 class Fountain(udi_interface.Node):
     id = 'fountain'
     drivers = [
@@ -375,12 +462,34 @@ class Fountain(udi_interface.Node):
         {'driver': 'PUMP', 'value': 0, 'uom': 25},
         {'driver': 'BATLVL', 'value': 0, 'uom': 51},
         {'driver': 'PUMPHRS', 'value': 0, 'uom': 20},
+        {'driver': 'GV4', 'value': 0, 'uom': 25},
+        {'driver': 'GV5', 'value': 0, 'uom': 10},
+        {'driver': 'GV6', 'value': 0, 'uom': 20},
     ]
 
     def __init__(self, polyglot, primary, address, name):
         super().__init__(polyglot, primary, address, name)
+        self._d = None
+
+    def _status(self, d, refilled=False):
+        # GV4 = Alert (0 OK, 1 Water low, 2 No update, 3 Refill due, 4 Offline), GV5 = days since refill,
+        # GV6 = hours since the pump readings last moved.
+        alert, days, staleh = fountain_status(self.address, self.name, d, refilled)
+        self.setDriver('GV4', alert)
+        self.setDriver('GV5', days)
+        self.setDriver('GV6', staleh)
+
+    def refill(self, command):
+        if self._d is None:
+            LOGGER.error('Petkit refill on %s: no reading yet', self.address)
+            return
+        self._status(self._d, refilled=True)
+        LOGGER.info('Petkit refill on %s (%s): days since refill reset', self.address, self.name)
+
+    commands = {'REFILL': refill}
 
     def update(self, d):
+        self._d = d
         self.setDriver('ST', d['online'])
         if d['filter'] is not None:
             self.setDriver('FILTER', d['filter'])
@@ -390,6 +499,7 @@ class Fountain(udi_interface.Node):
             self.setDriver('BATLVL', d['battery'])
         if d['pumphrs'] is not None:
             self.setDriver('PUMPHRS', d['pumphrs'])
+        self._status(d)
 
     def query(self, command=None):
         # eisy's built-in Query arrives here as a query() call (not as a command).
@@ -493,6 +603,57 @@ def _write_marker(ctl, value):
         LOGGER.error('Petkit: could not write schema marker: %s', e)
 
 
+def _fmarker(ctl):
+    return os.path.join(ctl.persist_dir, 'fountain_schema.txt')
+
+
+def _read_fmarker(ctl):
+    try:
+        with open(_fmarker(ctl)) as f:
+            return f.read().strip()
+    except Exception:
+        return ''
+
+
+def _write_fmarker(ctl, value):
+    try:
+        with open(_fmarker(ctl), 'w') as f:
+            f.write(value)
+    except Exception as e:
+        LOGGER.error('Petkit: could not write fountain schema marker: %s', e)
+
+
+_skip_fountains = {'on': False}
+
+
+def _fountain_gate(ctl):
+    """Fountains got new values (Alert, Days Since Refill, Hours Since Update). Only the fountain nodes are
+    reset, in two starts, so the feeders and the programs that use them are left alone.
+    Returns True when this start must not re-add the fountains yet."""
+    m = _read_fmarker(ctl)
+    if m == FOUNTAIN_SCHEMA:
+        return False
+    if m == FOUNTAIN_SCHEMA + ':deleted':
+        return False  # normal add; the marker is finished once Petkit answers
+    items = _fetch_items(ctl)
+    if items is None:
+        return False
+    removed = 0
+    for addr, d, cls in items:
+        if cls is Fountain:
+            try:
+                ctl.poly.delNode(addr)
+                removed += 1
+            except Exception as e:
+                LOGGER.error('Petkit: delNode %s failed: %s', addr, e)
+    time.sleep(8)
+    _write_fmarker(ctl, FOUNTAIN_SCHEMA + ':deleted')
+    ctl.poly.Notices['petkit_restart'] = ('The Petkit fountain nodes were reset for new values. Restart this plugin once '
+                                          'to add them again. They MAY have moved out of their folder: please refile.')
+    LOGGER.warning('Petkit: fountain layout reset, %d nodes removed; restart to add them again', removed)
+    return True
+
+
 def _fetch_items(ctl):
     """Fetch Petkit and return [(address, summary, node_class)] or None on failure."""
     p = getattr(ctl, '_params', {}) or {}
@@ -529,14 +690,19 @@ def start_phase(ctl):
     _cloud['ctl'] = ctl
     marker = _read_marker(ctl)
     if not marker:
+        # Brand new install: nothing to reset, so record both layout markers now.
         _write_marker(ctl, SCHEMA)
+        _write_fmarker(ctl, FOUNTAIN_SCHEMA)
         marker = SCHEMA
     if marker == SCHEMA:
-        poll(ctl, add_nodes=True)
+        _skip_fountains['on'] = _fountain_gate(ctl)
+        if poll(ctl, add_nodes=True) and not _skip_fountains['on'] and _read_fmarker(ctl) != FOUNTAIN_SCHEMA:
+            _write_fmarker(ctl, FOUNTAIN_SCHEMA)
         return
     if marker == SCHEMA + ':deleted':
         if poll(ctl, add_nodes=True):
             _write_marker(ctl, SCHEMA)
+            _write_fmarker(ctl, FOUNTAIN_SCHEMA)
         return
     items = _fetch_items(ctl)
     if items is None:
@@ -564,7 +730,7 @@ def poll(ctl, add_nodes=False):
     for addr, d, cls in items:
         node = ctl.poly.getNode(addr)
         if node is None:
-            if not add_nodes:
+            if not add_nodes or (cls is Fountain and _skip_fountains['on']):
                 continue
             node = ctl.poly.addNode(cls(ctl.poly, ctl.address, addr, ctl.poly.getValidName(d['name'])))
         if cls is Feeder:
