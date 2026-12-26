@@ -1,6 +1,6 @@
 # Petkit Feed & Water for eisy
 
-**Feed & Water for your pets, run by your eisy.** Give a snack by voice or on a schedule, and get told when the food is running low or the water fountain needs attention.
+Feed & Water for your pets, run by your eisy. Give a snack by voice or on a schedule, and get told when the food is running low or the water fountain needs attention.
 
 **Examples:**
 - Say "Alexa, give my pets a snack" and Alexa runs an eisy program that feeds 1/5 cup
@@ -13,12 +13,19 @@
 - Food empty, food left (estimate), food low and desiccant days left
 - A Refilled button on each feeder node sets the estimate back to 100 percent
 - Hours since the last feeding and until the next
+- Grams fed today, grams planned today and feedings today
+- Power source (Mains or Backup Battery), backup battery level and a Backup Battery Low flag, so a program can warn you when the power is out or the backup batteries are weak
+- Firmware version
 
-**Water fountains:** an Alert value (OK, Water Low, No Update, Refill Due, Offline), days since refill, hours since update, filter life, pump and battery. A Water Refilled button on each fountain node restarts the refill count. Fountains are slow by design: the pump only runs when a pet comes to drink, so Water Low, and the fact that you refilled, may not show until the next drink.
+**Water fountains:** how many times your pets drank today (Drinks Today) and hours since the last drink, an Alert value (OK, Water Low, No Update, Refill Due, Offline), days since refill, days until cleaning, fault, hours since update, filter life, pump, battery, drinks today for all fountains together, battery voltage, supply voltage (a check on the power adapter) and firmware. A Water Refilled button on each fountain node restarts the refill count. Fountains are slow by design: the pump only runs when a pet comes to drink, so Water Low, and the fact that you refilled, may not show until the next drink.
 
-**You need:** a Petkit login (use a second account with your devices shared to it, because Petkit allows one login at a time), and internet. For voice, Alexa must already be connected to your eisy.
+You need: a Petkit login (use a second account with your devices shared to it, because Petkit allows one login at a time), and internet. For voice, Alexa must already be connected to your eisy.
 
-**Please note:** this dispenses real food. Test programs carefully and keep your feeder's own schedule for regular meals. Food left is an estimate. Unofficial: Petkit can change or block it. Feeder features were built on the Fresh Element Solo; other models may differ.
+Updating from 1.0.2: nothing is removed. Restart the plugin twice and the new values appear on your existing nodes.
+
+Updating from 1.0.0: the fountain nodes are removed at the first start and added again at the second start (restart the plugin once when the notice asks). The feeders are not touched. Please refile the fountains and check programs that use them.
+
+Please note: this dispenses real food. Test programs carefully and keep your feeder's own schedule for regular meals. Food left is an estimate. Unofficial: Petkit can change or block it. Feeder features were built on the Fresh Element Solo; other models may differ.
 
 ![A Petkit feeder on the eisy](petkit_feeder.png)
 
@@ -33,8 +40,8 @@ Shows your Petkit feeders and fountains as eisy nodes so programs can react to t
 - **Unofficial.** Petkit has no public interface for this. The plugin talks to the Petkit cloud the way the phone app does, through the community pypetkitapi library (MIT). Petkit can change or block it at any time, and using it may be against Petkit's terms. Feeding and readings need internet and can take several seconds.
 - **Use a second Petkit account.** Petkit allows only one active login per account, so signing in here would log your phone out. Create another Petkit account and share your devices to it from the app, then use that login here.
 
-**Feeder nodes:** online (Online/Offline), food (OK/Empty), food left (estimate) in percent, food low (estimate) Yes/No, desiccant days left, hours since last feeding, hours until next feeding, door (Closed/Open/Not reported). **Commands:** Feed Now with a portion of 1/10, 1/5, 3/10, 2/5 or 1/2 cup (the five amounts the Fresh Element Solo offers, 10 to 50 grams), Refilled, and Set Food Left (a percent from 0 to 100, to correct the estimate by hand). Example program: `If Time is 10:00 PM Then Petkit Feeder 'My Feeder' Feed Now 1/2 cup`. Every feeder node, including any added later, has all three commands, plus eisy's built-in Query.
-**Fountain nodes (read-only):** online (Online/Offline), filter life %, water low, pump running, battery %, pump hours today.
+**Feeder nodes:** online (Online/Offline), food (OK/Empty), food left (estimate) in percent, food low (estimate) Yes/No, desiccant days left, hours since last feeding, hours until next feeding, door (Closed/Open/Not reported), fed today (grams), planned today (grams), feedings today, **power source** (Mains or Backup Battery, so a program can tell when the power is out), **backup battery level** (a number from 0 to 4 as Petkit reports it), **backup battery low** (Yes/No) and firmware. **Commands:** Feed Now with a portion of 1/10, 1/5, 3/10, 2/5 or 1/2 cup (the five amounts the Fresh Element Solo offers, 10 to 50 grams), Refilled, and Set Food Left (a percent from 0 to 100, to correct the estimate by hand). Example program: `If Time is 10:00 PM Then Petkit Feeder 'My Feeder' Feed Now 1/2 cup`. Every feeder node, including any added later, has all three commands, plus eisy's built-in Query.
+**Fountain nodes (read-only):** online (Online/Offline), filter life %, water low, pump running, battery %, pump hours today, **drinks today** (how many times a pet came to drink, as Petkit reports it), hours since the last drink, fault (Yes/No), days until the next cleaning reminder, drinks today for all fountains added together (the total the Petkit app's Drinking page shows), firmware, supply voltage (the power adapter or USB; 0 means nothing is plugged in) and battery voltage. A low or failing supply voltage can point to a bad power adapter.
 
 **Restart Plugin button:** the controller node has a "Restart Plugin" command, so a program (or UD Mobile) can restart the plugin.
 
@@ -58,11 +65,13 @@ Shows your Petkit feeders and fountains as eisy nodes so programs can react to t
 
 **Fountains (slow by design):** a fountain pump only runs when its sensor sees a pet, and the Petkit cloud only learns about low water when the pump tries to run and cannot. So Water Low, and also the fact that you refilled it, may not show until the next time the sensor is triggered (a pet walks up to drink). A quiet or sleeping fountain sends nothing at all. Waking the unit in the Petkit app, or turning it off and on with water in it, makes the pump try at once. Because of this each fountain also has an **Alert** value (OK, Water Low, No Update, Refill Due, Offline), **Days Since Refill**, **Hours Since Update** and a **Water Refilled** command (a button on the fountain's node page in eisy, not on the fountain itself). The day count also restarts by itself when a pet drinks after you refill and Petkit reports Water Low back to No. Use one program that watches every fountain Alert, for example: if any fountain Alert is not OK, send a push.
 
+When you update from 1.0.2 nothing is removed: restart the plugin twice and the new values appear on your existing nodes (the second restart attaches them). Drinks today counts the visits Petkit has recorded for the day; a fountain only reports a visit when it syncs, so the number can lag a little behind the Petkit app.
+
 When you update from 1.0.0 or 1.0.1 the fountain nodes are deleted at the first start and added again at the second start (restart the plugin once when the notice asks you to), because they gained new values. The feeders are not touched. The fountain nodes MAY move out of their folder: please refile them and check any programs that use them.
 
 Third-party notices and license texts are in THIRD_PARTY_NOTICES.md. This plugin's own code is MIT licensed; see LICENSE.md.
 
-### Settings (configuration page)
+## Settings (configuration page)
 
 Read first: this uses Petkit's unofficial cloud interface and Feed Now dispenses real food. Keep the repeat protection on.
 
@@ -89,18 +98,5 @@ The Petkit cloud only says Empty or OK, so the plugin estimates the level and sa
 - **low_percent**: Food Low (estimate) turns Yes at or under this percent. Default 12.5, which is about 1.5 cups of a 12 cup hopper.
 
 Steps: 1) Fill the hopper. 2) Run the Refilled command on the feeder node (or from a program) to set the estimate to 100. 3) Use the Food Low (estimate) property in your programs to be warned. Feed Now amounts are subtracted automatically. Feedings made in the Petkit app are not counted. To correct the estimate by hand, run Set Food Left with a percent from 0 to 100. To refresh the readings right away, run eisy's Query on any feeder or fountain node.
-
-## Release notes
-
-### 1.0.2 - December 25, 2026
-- Fountains get an Alert value: OK, Water Low, No Update, Refill Due or Offline. One program can watch every fountain.
-- New Days Since Refill and Hours Since Update values.
-- New Water Refilled button on each fountain node. The count also restarts by itself when a pet drinks after you refill.
-- New settings: stale_hours (default 48, 0 = off) and refill_days (default 7, 0 = off), with an optional refill_days_<first word of the name> for one fountain.
-- Documented that fountains are slow by design: Water Low (and a refill) only shows after the pump has been triggered.
-- Updating from 1.0.0 resets the fountain nodes once (two starts). Feeders are untouched.
-
-### 1.0.0 - December 24, 2026
-- First store release.
 
 FULLY COMPATIBLE WITH NEW EISY PLUGINS.

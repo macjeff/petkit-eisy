@@ -119,6 +119,55 @@
       ]
     },
     {
+      "id": "pk_count",
+      "ranges": [
+        {
+          "uom": "56",
+          "min": 0,
+          "max": 9999,
+          "step": 1,
+          "prec": 0
+        }
+      ]
+    },
+    {
+      "id": "pk_power",
+      "ranges": [
+        {
+          "uom": "25",
+          "subset": "0,1",
+          "names": {
+            "0": "Mains",
+            "1": "Backup Battery"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pk_fw",
+      "ranges": [
+        {
+          "uom": "56",
+          "min": 0,
+          "max": 99999,
+          "step": 0.001,
+          "prec": 3
+        }
+      ]
+    },
+    {
+      "id": "pk_volts",
+      "ranges": [
+        {
+          "uom": "72",
+          "min": 0,
+          "max": 30,
+          "step": 0.01,
+          "prec": 2
+        }
+      ]
+    },
+    {
       "id": "pk_portion",
       "ranges": [
         {
@@ -225,6 +274,41 @@
           "id": "GV8",
           "name": "Door",
           "editor": "pk_door"
+        },
+        {
+          "id": "GV9",
+          "name": "Fed Today (g)",
+          "editor": "pk_count"
+        },
+        {
+          "id": "GV10",
+          "name": "Planned Today (g)",
+          "editor": "pk_count"
+        },
+        {
+          "id": "GV11",
+          "name": "Feedings Today",
+          "editor": "pk_count"
+        },
+        {
+          "id": "GV12",
+          "name": "Power Source",
+          "editor": "pk_power"
+        },
+        {
+          "id": "GV13",
+          "name": "Backup Battery Level",
+          "editor": "pk_count"
+        },
+        {
+          "id": "GV14",
+          "name": "Backup Battery Low",
+          "editor": "pk_yesno"
+        },
+        {
+          "id": "GV15",
+          "name": "Firmware",
+          "editor": "pk_fw"
         }
       ],
       "cmds": {
@@ -316,9 +400,49 @@
           "editor": "pk_days"
         },
         {
+          "id": "GV12",
+          "name": "Drinks Today",
+          "editor": "pk_count"
+        },
+        {
+          "id": "GV19",
+          "name": "Drinks Today (All Fountains)",
+          "editor": "pk_count"
+        },
+        {
           "id": "GV6",
           "name": "Hours Since Update",
           "editor": "pk_hours"
+        },
+        {
+          "id": "GV13",
+          "name": "Hours Since Last Drink",
+          "editor": "pk_hours"
+        },
+        {
+          "id": "GV14",
+          "name": "Fault",
+          "editor": "pk_yesno"
+        },
+        {
+          "id": "GV15",
+          "name": "Days Until Cleaning",
+          "editor": "pk_days"
+        },
+        {
+          "id": "GV16",
+          "name": "Firmware",
+          "editor": "pk_fw"
+        },
+        {
+          "id": "GV17",
+          "name": "Supply Voltage",
+          "editor": "pk_volts"
+        },
+        {
+          "id": "GV18",
+          "name": "Battery Voltage",
+          "editor": "pk_volts"
         }
       ],
       "cmds": {

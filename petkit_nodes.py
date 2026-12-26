@@ -136,7 +136,17 @@ def summarize_feeder(ent, tzname):
     next_h, next_txt = _hours_until(getattr(ent, 'desc', '') or '', tzname)
     food = getattr(st, 'food', None)
     door = getattr(st, 'door', None)
+    fs = getattr(st, 'feed_state', None)
+    pim = getattr(st, 'pim', None)
+    bstat = getattr(st, 'battery_status', None)
     return {
+        'pwr_src': None if pim is None else (1 if pim == 2 else 0),
+        'bat_lvl': getattr(st, 'battery_power', None),
+        'bat_low': None if bstat is None else (0 if bstat == 0 else 1),
+        'fw': _fwnum(getattr(ent, 'firmware', None)),
+        'fed_g': getattr(fs, 'real_amount_total', None),
+        'plan_g': getattr(fs, 'plan_amount_total', None),
+        'feeds': getattr(fs, 'times', None),
         'id': str(ent.id),
         'name': getattr(ent, 'name', None) or 'Petkit Feeder',
         'online': online,
@@ -151,8 +161,54 @@ def summarize_feeder(ent, tzname):
     }
 
 
-def summarize_fountain(ent):
+def _fwnum(v):
+    try:
+        return round(float(v), 3)
+    except (TypeError, ValueError):
+        return None
+
+
+def _drink_info(ent, tzname):
+    """Drinks today = Petkit's work records for today (one per visit to the fountain), newest time as a number."""
+    recs = getattr(ent, 'device_records', None) or []
+    try:
+        today = _now(tzname).date()
+        zone = ZoneInfo(tzname)
+    except Exception:
+        today = datetime.now().astimezone().date()
+        zone = None
+    count = 0
+    newest = None
+    for r in recs:
+        ts = getattr(r, 'work_time', None)
+        if not ts:
+            continue
+        try:
+            when = datetime.fromtimestamp(float(ts), zone) if zone else datetime.fromtimestamp(float(ts)).astimezone()
+        except Exception:
+            continue
+        if newest is None or ts > newest:
+            newest = ts
+        if when.date() == today:
+            count += 1
+    return count, newest
+
+
+def _days_until(iso, tzname):
+    try:
+        when = datetime.fromisoformat(str(iso).replace('Z', '+00:00'))
+        return max(0, int((when - _now(tzname)).total_seconds() // 86400))
+    except Exception:
+        return None
+
+
+def summarize_fountain(ent, tzname='America/New_York'):
     status = getattr(ent, 'status', None)
+    drinks, drink_ts = _drink_info(ent, tzname)
+    sched = getattr(ent, 'schedule', None)
+    elec2 = getattr(ent, 'electricity', None)
+    sv = getattr(elec2, 'supply_voltage', None)
+    bv = getattr(elec2, 'battery_voltage', None)
     elec = getattr(ent, 'electricity', None)
     # ble_connection_state 2 = connected (fountains reach the cloud through a feeder hub)
     online = 1 if getattr(ent, 'ble_connection_state', None) == 2 else 0
@@ -167,6 +223,12 @@ def summarize_fountain(ent):
         'battery': getattr(elec, 'battery_percent', None),
         'pumphrs': None if pump_secs is None else round(pump_secs / 3600.0, 1),
         'pump_secs': pump_secs,
+        'drinks': drinks, 'drink_ts': drink_ts,
+        'fw': _fwnum(getattr(ent, 'firmware', None)),
+        'supply_v': None if not sv else round(sv / 1000.0, 2),
+        'bat_v': None if not bv else round(bv / 1000.0, 2),
+        'fault': 1 if getattr(ent, 'breakdown_warning', 0) else 0,
+        'clean_days': _days_until(getattr(sched, 'time', None), tzname),
     }
 
 
@@ -310,6 +372,13 @@ class Feeder(udi_interface.Node):
         {'driver': 'LASTFEED', 'value': -1, 'uom': 20},
         {'driver': 'NEXTFEED', 'value': -1, 'uom': 20},
         {'driver': 'DOOR', 'value': 0, 'uom': 25},
+        {'driver': 'GV9', 'value': 0, 'uom': 56},
+        {'driver': 'GV10', 'value': 0, 'uom': 56},
+        {'driver': 'GV11', 'value': 0, 'uom': 56},
+        {'driver': 'GV12', 'value': 0, 'uom': 25},
+        {'driver': 'GV13', 'value': 0, 'uom': 56},
+        {'driver': 'GV14', 'value': 0, 'uom': 25},
+        {'driver': 'GV15', 'value': 0, 'uom': 56},
     ]
 
     def __init__(self, polyglot, primary, address, name):
@@ -326,6 +395,22 @@ class Feeder(udi_interface.Node):
         if d['desiccant'] is not None:
             self.setDriver('DESICCANT', d['desiccant'])
         self.setDriver('LASTFEED', d['last_h'])
+        if d.get('fed_g') is not None:
+            self.setDriver('GV9', d['fed_g'])
+        if d.get('plan_g') is not None:
+            self.setDriver('GV10', d['plan_g'])
+        if d.get('feeds') is not None:
+            self.setDriver('GV11', d['feeds'])
+        # GV12 = Power Source (0 mains, 1 backup battery), GV13 = backup battery level, GV14 = backup battery low,
+        # GV15 = firmware
+        if d.get('pwr_src') is not None:
+            self.setDriver('GV12', d['pwr_src'])
+        if d.get('bat_lvl') is not None:
+            self.setDriver('GV13', d['bat_lvl'])
+        if d.get('bat_low') is not None:
+            self.setDriver('GV14', d['bat_low'])
+        if d.get('fw') is not None:
+            self.setDriver('GV15', d['fw'])
         self.setDriver('NEXTFEED', d['next_h'], text=d['next_txt'] or None)
         if not _opts['door']:
             # 2 = Not reported (the setting door_supported is no)
@@ -453,6 +538,22 @@ def fountain_status(addr, name, d, refilled=False):
     return alert, days, staleh
 
 
+def drink_hours(addr, d):
+    """Hours since the newest drink Petkit has ever reported for this fountain (-1 = none seen yet)."""
+    ts = d.get('drink_ts')
+    with _fs_lock:
+        data = _fs_load()
+        e = data.setdefault(addr, {'refill': time.time(), 'change': time.time(), 'secs': d.get('pump_secs'),
+                                   'low': d['waterlow']})
+        if ts and ts > (e.get('last_drink') or 0):
+            e['last_drink'] = ts
+            _fs_save()
+        last = e.get('last_drink')
+    if not last:
+        return -1
+    return round(max(0.0, (time.time() - last) / 3600.0), 1)
+
+
 class Fountain(udi_interface.Node):
     id = 'fountain'
     drivers = [
@@ -465,6 +566,14 @@ class Fountain(udi_interface.Node):
         {'driver': 'GV4', 'value': 0, 'uom': 25},
         {'driver': 'GV5', 'value': 0, 'uom': 10},
         {'driver': 'GV6', 'value': 0, 'uom': 20},
+        {'driver': 'GV12', 'value': 0, 'uom': 56},
+        {'driver': 'GV13', 'value': -1, 'uom': 20},
+        {'driver': 'GV14', 'value': 0, 'uom': 25},
+        {'driver': 'GV15', 'value': 0, 'uom': 10},
+        {'driver': 'GV16', 'value': 0, 'uom': 56},
+        {'driver': 'GV17', 'value': 0, 'uom': 72},
+        {'driver': 'GV18', 'value': 0, 'uom': 72},
+        {'driver': 'GV19', 'value': 0, 'uom': 56},
     ]
 
     def __init__(self, polyglot, primary, address, name):
@@ -478,6 +587,25 @@ class Fountain(udi_interface.Node):
         self.setDriver('GV4', alert)
         self.setDriver('GV5', days)
         self.setDriver('GV6', staleh)
+
+    def _drinks(self, d):
+        # GV12 = Drinks Today, GV13 = hours since the last drink Petkit reported (remembered, so it keeps
+        # counting after midnight), GV14 = Fault, GV15 = days until the next cleaning reminder.
+        self.setDriver('GV12', d.get('drinks', 0))
+        self.setDriver('GV13', drink_hours(self.address, d))
+        self.setDriver('GV14', d.get('fault', 0))
+        if d.get('clean_days') is not None:
+            self.setDriver('GV15', d['clean_days'])
+        # GV16 = firmware, GV17 = supply voltage (the power adapter or USB), GV18 = battery voltage
+        if d.get('fw') is not None:
+            self.setDriver('GV16', d['fw'])
+        if d.get('supply_v') is not None:
+            self.setDriver('GV17', d['supply_v'])
+        if d.get('bat_v') is not None:
+            self.setDriver('GV18', d['bat_v'])
+        # GV19 = drinks today added up over all fountains (what the Petkit app's Drinking page shows)
+        if d.get('drinks_all') is not None:
+            self.setDriver('GV19', d['drinks_all'])
 
     def refill(self, command):
         if self._d is None:
@@ -500,6 +628,7 @@ class Fountain(udi_interface.Node):
         if d['pumphrs'] is not None:
             self.setDriver('PUMPHRS', d['pumphrs'])
         self._status(d)
+        self._drinks(d)
 
     def query(self, command=None):
         # eisy's built-in Query arrives here as a query() call (not as a command).
@@ -677,10 +806,15 @@ def _fetch_items(ctl):
         if kind == 'Feeder':
             d, cls, prefix = summarize_feeder(ent, tz), Feeder, 'fd'
         elif kind == 'WaterFountain':
-            d, cls, prefix = summarize_fountain(ent), Fountain, 'wf'
+            d, cls, prefix = summarize_fountain(ent, tz), Fountain, 'wf'
         else:
             continue
         items.append((ctl.poly.getValidAddress(prefix + d['id'][-10:]), d, cls))
+    # The Petkit app's Drinking page adds all fountains together, so every fountain also gets that total.
+    total = sum(x.get('drinks', 0) for _a, x, c in items if c is Fountain)
+    for _a, x, c in items:
+        if c is Fountain:
+            x['drinks_all'] = total
     return items
 
 
