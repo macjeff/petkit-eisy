@@ -596,6 +596,8 @@ class Fountain(udi_interface.Node):
         self.setDriver('GV14', d.get('fault', 0))
         if d.get('clean_days') is not None:
             self.setDriver('GV15', d['clean_days'])
+        else:
+            self.setDriver('GV15', -1)   # no cleaning reminder set, so no cleaning alert
         # GV16 = firmware, GV17 = supply voltage (the power adapter or USB), GV18 = battery voltage
         if d.get('fw') is not None:
             self.setDriver('GV16', d['fw'])

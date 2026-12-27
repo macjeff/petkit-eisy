@@ -1,5 +1,7 @@
 # Petkit Feed & Water for eisy
 
+NEW in 1.1: Now supports UD Mobile and Alexa direct alerts (requires the [Alexa Devices plugin](https://github.com/macjeff/alexa-devices-eisy)).
+
 Feed & Water for your pets, run by your eisy. Give a snack by voice or on a schedule, and get told when the food is running low or the water fountain needs attention.
 
 **Examples:**
@@ -30,6 +32,28 @@ Please note: this dispenses real food. Test programs carefully and keep your fee
 ![A Petkit feeder on the eisy](petkit_feeder.png)
 
 **Price:** 7-day free trial, then $10. In eisy-ui open Plugins, add a Store plugin, and pick **Petkit** (author macjeff).
+
+## Phone alerts (UD Mobile)
+
+Supports direct UD Mobile alerts, with no program to write: feeder empty or low on food, fountain water low, refill due or offline, filter used up, cleaning due, pump fault, desiccant, power on backup battery, backup battery low and lost Petkit sign-in. Off until you turn them on.
+
+1. On your phone, install the UD Mobile app, sign in to this eisy and allow notifications.
+2. In this plugin's Configuration, add a custom parameter named `phone_alerts` with the value `yes`, and Save.
+3. Optional: to alert one UD Mobile group only, add `alert_group` with the group's name exactly as UD Mobile shows it.
+4. Optional: add `alert_skip` with the alerts you do not want, separated by commas: feeder, food, food level, desiccant, power, backup battery, fountain, filter, pump, cleaning, sign-in.
+5. Reload the eisy page, open the Petkit Controller node and press **Send Test Alert**.
+
+## Alexa alerts
+
+Supports Alexa alerts (requires the Alexa Devices plugin): your Echo says the same alerts. Off until you turn them on.
+
+1. Install **Alexa Devices**, version 2.1 or newer, from the eisy plugin store, and sign it in to Amazon. Page: https://github.com/macjeff/alexa-devices-eisy Forum: https://forum.universal-devices.com/topic/47873-alexa-devices-21-speaks-for-other-plugins/
+2. In this plugin's Configuration, add `alexa_alerts` with the value `yes`, and Save.
+3. Choose the Echo: `alexa_device` is its number in the Alexa Devices Target list (empty or 0 = All Devices).
+4. Optional: `alexa_message` for your own wording, with {what} where the alert goes. Start it with `[announce]` for a chime.
+5. Press **Send Test Alert**. The Echo says it within a few seconds.
+
+`alert_skip` applies to both. Alerts are checked once a minute, starting a few minutes after the plugin starts. They are extra notice only, and Petkit's cloud can be slow to report: check your pets' food and water yourself.
 
 ## Details
 
