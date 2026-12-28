@@ -123,8 +123,8 @@ The Petkit cloud only says Empty or OK, so the plugin estimates the level and sa
 
 Steps: 1) Fill the hopper. 2) Run the Refilled command on the feeder node (or from a program) to set the estimate to 100. 3) Use the Food Low (estimate) property in your programs to be warned. Feed Now amounts are subtracted automatically. Feedings made in the Petkit app are not counted. To correct the estimate by hand, run Set Food Left with a percent from 0 to 100. To refresh the readings right away, run eisy's Query on any feeder or fountain node.
 
-FULLY COMPATIBLE WITH NEW EISY PLUGINS.
-
 ## Plugin notices
 
 The messages this plugin shows on its own page about a problem (a failed sign-in, a lost connection and the like) can also alert you. Each is a separate setting, off until you add it: add a custom parameter named `Alert on plugin problem to UD Mobile` with the value `yes`, and/or one named `Alert on plugin problem to Alexa` with the value `yes`, then Save. Optional: `notice_group` sends the UD Mobile ones to another group than `alert_group`. Each problem is sent once, when it first appears. Alexa speaks on the Echo or speaker group set in `alexa_device` (empty or 0 is All Devices) and needs the Alexa Devices plugin.
+
+FULLY COMPATIBLE WITH NEW EISY PLUGINS.
